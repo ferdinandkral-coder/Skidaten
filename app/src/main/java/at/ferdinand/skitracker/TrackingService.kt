@@ -16,22 +16,24 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     companion object {
         const val ACTION_STOP = "stop"
         private const val CH = "tracking"
-        private const val BARO_R = 1.0          // Barometer-Rauschen (m²)
+        private const val BARO_R = 1.0
         private const val GPS_FRESH_MS = 3000L
     }
 
     private lateinit var sm: SensorManager
     private lateinit var lm: LocationManager
+    private var gnss: GnssMonitor? = null
     private var wl: PowerManager.WakeLock? = null
     private val kf = VerticalKalman()
     private val grav = FloatArray(3); private var hasGrav = false
     private var lastAccNs = 0L
     private var baroOffset = Double.NaN
-    private var vh = 0.0; private var lastFixMs = 0L; private var lastLoc: Location? = null
+    private var vh = 0.0; private var lastFixMs = 0L
+    private var lastLoc: Location? = null; private var lastLocMs = 0L
     private var refH = Double.NaN; private var runDescent = 0.0; private var climb = 0.0
     private var gEma = 1.0
     private var log: BufferedWriter? = null
-    private var lastLogMs = 0L; private var lastNotifMs = 0L
+    private var lastLogMs = 0L; private var lastNotifMs = 0L; private var lastFlushMs = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -52,10 +54,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
         try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper()) }
         catch (e: SecurityException) { stopSelf(); return START_NOT_STICKY }
+        gnss = GnssMonitor(this, false).also { it.start() }
 
         val f = File(getExternalFilesDir(null), "ski_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date()) + ".csv")
         SkiState.logFile = f
-        log = f.bufferedWriter().apply { write("time,lat,lon,alt_m,v3d_kmh,vh_kmh,vz_ms,slope_deg,gps_acc_m,phase\n") }
+        log = f.bufferedWriter().apply { write(Track.HEADER) }
         return START_STICKY
     }
 
@@ -80,7 +83,6 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 if (!hasGrav) return
                 val gn = sqrt(grav[0] * grav[0] + grav[1] * grav[1] + grav[2] * grav[2])
                 if (gn < 1f) return
-                // Beschleunigung auf die Schwerkraftachse projiziert -> unabhängig davon, wie das Handy in der Tasche liegt
                 val aUp = ((e.values[0] * grav[0] + e.values[1] * grav[1] + e.values[2] * grav[2]) / gn).toDouble()
                 val tx = e.values[0] + grav[0]; val ty = e.values[1] + grav[1]; val tz = e.values[2] + grav[2]
                 gEma += 0.1 * (sqrt((tx * tx + ty * ty + tz * tz).toDouble()) / SensorManager.GRAVITY_EARTH - gEma)
@@ -102,14 +104,13 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val fresh = now - lastFixMs < GPS_FRESH_MS
         val h = if (fresh) vh else 0.0
         val vz = kf.v
-        val v3 = sqrt(h * h + vz * vz)   // echte Geschwindigkeit entlang des Hangs
+        val v3 = sqrt(h * h + vz * vz)
         s.vh = h; s.vz = vz; s.speed = v3
         s.slopeDeg = if (h > 2) Math.toDegrees(atan2(-vz, h)) else 0.0
         s.alt = if (s.hasBaro) (if (baroOffset.isNaN()) Double.NaN else kf.h + baroOffset) else kf.h
         if (v3 > 1.0) { s.distance += v3 * dt; s.movingTime += dt }
         if (fresh && abs(vz) < 40 && (s.gpsAcc.isNaN() || s.gpsAcc < 20)) s.maxSpeed = max(s.maxSpeed, v3)
 
-        // Höhenmeter mit 2-m-Hysterese + Abfahrten zählen
         if (kf.initialized) {
             if (refH.isNaN()) refH = kf.h
             if (kf.h < refH - 2) { val d = refH - kf.h; s.descent += d; runDescent += d; climb = 0.0; refH = kf.h }
@@ -118,26 +119,32 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 if (climb > 20) { if (runDescent > 50) s.runs++; runDescent = 0.0 }
             }
         }
-        s.phase = when { vz < -0.7 && h > 3 -> "Abfahrt"; vz > 0.7 -> "Lift/Aufstieg"; v3 < 1 -> "Stillstand"; else -> "Flach" }
+        s.phase = when { vz < -0.7 && h > 3 -> "Abfahrt"; vz > 0.7 -> "Lift / Aufstieg"; v3 < 1 -> "Stillstand"; else -> "Flach" }
 
         if (now - lastLogMs >= 1000) {
             lastLogMs = now
             val l = lastLoc
-            log?.write(String.format(Locale.US, "%d,%.6f,%.6f,%.1f,%.2f,%.2f,%.2f,%.1f,%.1f,%s\n",
-                System.currentTimeMillis(), l?.latitude ?: 0.0, l?.longitude ?: 0.0, s.alt, v3 * 3.6, h * 3.6, vz,
-                s.slopeDeg, s.gpsAcc, s.phase))
+            if (l != null && now - lastLocMs < 5000) {
+                val p = TrackPoint(System.currentTimeMillis(), l.latitude, l.longitude, s.alt, v3 * 3.6, h * 3.6, vz,
+                    s.slopeDeg, l.accuracy.toDouble(), s.satsUsed)
+                val prev = synchronized(s.track) { s.track.lastOrNull() }
+                if (prev != null) p.dist = prev.dist + Track.dist3d(prev, p)
+                s.track.add(p)
+                log?.write(Track.toCsv(p))
+            }
+            if (now - lastFlushMs > 10000) { lastFlushMs = now; log?.flush() }
         }
         if (now - lastNotifMs >= 3000) {
             lastNotifMs = now
             getSystemService(NotificationManager::class.java).notify(1,
-                notif(String.format(Locale.GERMAN, "%.1f km/h · max %.1f km/h", v3 * 3.6, s.maxSpeed * 3.6)))
+                notif(String.format(Locale.GERMAN, "%.1f km/h · max %.1f km/h · %d Sat.", v3 * 3.6, s.maxSpeed * 3.6, s.satsUsed)))
         }
     }
 
     override fun onLocationChanged(loc: Location) {
-        lastLoc = loc
-        SkiState.gpsAcc = loc.accuracy
-        // GPS-Doppler-Geschwindigkeit = nur HORIZONTAL. Die vertikale Komponente kommt aus dem Kalman-Filter.
+        lastLoc = loc; lastLocMs = SystemClock.elapsedRealtime()
+        SkiState.updateAccuracy(loc)
+        // GPS-Doppler = nur horizontal. Die Vertikale kommt aus dem Kalman-Filter.
         if (loc.hasSpeed() && loc.accuracy < 25 &&
             (!loc.hasSpeedAccuracy() || loc.speedAccuracyMetersPerSecond < 2.5f)) {
             vh = loc.speed.toDouble(); lastFixMs = SystemClock.elapsedRealtime()
@@ -149,7 +156,6 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         }
         val va = if (loc.hasVerticalAccuracy()) loc.verticalAccuracyMeters.toDouble() else 10.0
         if (SkiState.hasBaro) {
-            // Barometer liefert relative Höhe sehr genau, GPS nur den absoluten Bezug (langsam nachgeführt)
             if (kf.initialized && va < 15) {
                 val off = gpsAlt - kf.h
                 baroOffset = if (baroOffset.isNaN()) off else baroOffset + 0.02 * (off - baroOffset)
@@ -165,9 +171,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     override fun onDestroy() {
         if (::sm.isInitialized) sm.unregisterListener(this)
         if (::lm.isInitialized) lm.removeUpdates(this)
+        gnss?.stop()
         if (runDescent > 50) SkiState.runs++
         log?.close(); log = null
         wl?.let { if (it.isHeld) it.release() }
+        SkiState.endMs = System.currentTimeMillis()
         SkiState.running = false
         super.onDestroy()
     }

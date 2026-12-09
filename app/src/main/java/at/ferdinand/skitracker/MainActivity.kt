@@ -4,77 +4,109 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.*
-import android.widget.*
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
-import java.util.Locale
+import java.io.File
 
 class MainActivity : Activity() {
-    private lateinit var speed: TextView
-    private lateinit var stats: TextView
-    private lateinit var start: Button
-    private val handler = Handler(Looper.getMainLooper())
-    private val loop = object : Runnable { override fun run() { render(); handler.postDelayed(this, 300) } }
+    private lateinit var live: LivePage
+    private lateinit var mapPage: MapPage
+    private lateinit var history: HistoryPage
+    private val pages = ArrayList<View>()
+    private val tabs = ArrayList<TextView>()
+    private var tab = 0
+    private var resumed = false
+    private var pendingStart = false
+    private var monitor: GnssMonitor? = null
+    private var tickN = 0
+    private val h = Handler(Looper.getMainLooper())
+    private val loop = object : Runnable { override fun run() { tick(); h.postDelayed(this, 300) } }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        setContentView(R.layout.activity_main)
-        speed = findViewById(R.id.speed); stats = findViewById(R.id.stats); start = findViewById(R.id.start)
-        start.setOnClickListener {
-            if (SkiState.running) startService(Intent(this, TrackingService::class.java).setAction(TrackingService.ACTION_STOP))
-            else startWithPermissions()
+        window.statusBarColor = C.BG; window.navigationBarColor = C.NAV
+        SkiState.hasBaro = (getSystemService(SENSOR_SERVICE) as SensorManager).getDefaultSensor(Sensor.TYPE_PRESSURE) != null
+        live = LivePage(this); mapPage = MapPage(this); history = HistoryPage(this)
+
+        val content = FrameLayout(this)
+        listOf(live.root, mapPage.root, history.root).forEach { content.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)); pages += it }
+        val nav = LinearLayout(this).apply { setBackgroundColor(C.NAV); setPadding(0, dp(4), 0, dp(4)) }
+        listOf("Live", "Karte", "Fahrten").forEachIndexed { i, n ->
+            val t = text(n, 14f, C.SUB, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12)); setOnClickListener { show(i) } }
+            tabs += t; nav.addView(t, lp(0, WRAP, 1f))
         }
-        findViewById<Button>(R.id.share).setOnClickListener { share() }
+        val rootL = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.BG) }
+        rootL.addView(content, lp(MATCH, 0, 1f)); rootL.addView(nav, lp(MATCH, WRAP))
+        setContentView(rootL)
+        show(0)
+        if (!hasLocPerm()) requestPerms()
     }
 
-    override fun onResume() { super.onResume(); handler.post(loop) }
-    override fun onPause() { handler.removeCallbacks(loop); super.onPause() }
+    private fun show(i: Int) {
+        tab = i
+        pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.INVISIBLE }
+        tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) C.ACCENT else C.SUB) }
+        if (i == 1) mapPage.tick()
+        if (i == 2) history.refresh()
+    }
 
-    private fun startWithPermissions() {
+    private fun tick() {
+        tickN++
+        if (tab == 0) live.render()
+        if (tab == 1 && tickN % 7 == 0) mapPage.tick()
+        // GNSS-Vorschau, damit man vor dem Start sieht, wie gut der Empfang ist
+        if (resumed && !SkiState.running && monitor == null && hasLocPerm()) monitor = GnssMonitor(this, true).also { it.start() }
+        if (SkiState.running && monitor != null) { monitor?.stop(); monitor = null }
+    }
+
+    override fun onResume() { super.onResume(); resumed = true; mapPage.map.onResume(); h.post(loop) }
+    override fun onPause() {
+        resumed = false; mapPage.map.onPause(); h.removeCallbacks(loop)
+        monitor?.stop(); monitor = null
+        super.onPause()
+    }
+    override fun onDestroy() { mapPage.map.onDetach(); super.onDestroy() }
+
+    private fun hasLocPerm() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestPerms() {
         val need = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
         val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) startTracking() else requestPermissions(missing.toTypedArray(), 1)
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) startTracking()
+        if (hasLocPerm()) { if (pendingStart) { pendingStart = false; startTracking() } }
         else Toast.makeText(this, "Ohne genauen Standort geht's nicht.", Toast.LENGTH_LONG).show()
     }
 
-    private fun startTracking() = startForegroundService(Intent(this, TrackingService::class.java))
-
-    private fun share() {
-        val f = SkiState.logFile ?: getExternalFilesDir(null)?.listFiles()?.maxByOrNull { it.lastModified() }
-        if (f == null || !f.exists()) { Toast.makeText(this, "Noch kein Log vorhanden", Toast.LENGTH_SHORT).show(); return }
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv")
-            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Log teilen"))
+    fun toggleTracking() {
+        if (SkiState.running) startService(Intent(this, TrackingService::class.java).setAction(TrackingService.ACTION_STOP))
+        else if (hasLocPerm()) startTracking()
+        else { pendingStart = true; requestPerms() }
     }
 
-    private fun render() {
-        val s = SkiState
-        start.text = if (s.running) "Stopp" else "Start"
-        speed.text = String.format(Locale.GERMAN, "%.1f", s.speed * 3.6)
-        val t = if (s.running) (System.currentTimeMillis() - s.startMs) / 1000 else 0
-        val avg = if (s.movingTime > 0) s.distance / s.movingTime * 3.6 else 0.0
-        fun f(v: Double, d: Int = 1) = if (v.isNaN()) "–" else String.format(Locale.GERMAN, "%.${d}f", v)
-        stats.text = """
-            Phase          ${s.phase}
-            Max            ${f(s.maxSpeed * 3.6)} km/h
-            Ø in Bewegung  ${f(avg)} km/h
-            Horizontal     ${f(s.vh * 3.6)} km/h (GPS)
-            Vertikal       ${f(s.vz, 2)} m/s
-            Hangneigung    ${f(s.slopeDeg)}°
-            Höhe           ${f(s.alt, 0)} m
-            Strecke        ${f(s.distance / 1000, 2)} km
-            Abfahrt ges.   ${f(s.descent, 0)} Hm
-            Aufstieg ges.  ${f(s.ascent, 0)} Hm
-            Abfahrten      ${s.runs}
-            Max G-Kraft    ${f(s.maxG, 2)} g
-            Zeit           ${t / 3600}:${String.format("%02d:%02d", t / 60 % 60, t % 60)}
-            GPS-Genauigk.  ${if (s.gpsAcc.isNaN()) "kein Fix" else f(s.gpsAcc.toDouble(), 0) + " m"}
-            Barometer      ${if (s.hasBaro) "ja" else "nein (nur GPS-Höhe)"}
-        """.trimIndent()
+    private fun startTracking() {
+        monitor?.stop(); monitor = null
+        startForegroundService(Intent(this, TrackingService::class.java))
+        mapPage.showLive()
+    }
+
+    fun openFile(f: File) { mapPage.showFile(f); show(1) }
+    fun openLive() { mapPage.showLive(); show(1) }
+
+    fun share(f: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Fahrt teilen"))
     }
 }

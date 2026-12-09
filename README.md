@@ -15,3 +15,11 @@ Repo auf GitHub hochladen → Tab **Actions** → „Build APK“ → Artifact `
 - Beim Start Standort + Benachrichtigungen erlauben, Akku-Optimierung für die App am besten ausschalten.
 - Ohne Barometer wird die (ungenauere) GPS-Höhe verwendet.
 - Fahrtwind erzeugt Staudruck am Barometer – Handy in einer geschlossenen Innentasche liefert die besten Werte.
+
+## Version 2 – Karte
+- **Karte** mit Route, Farbverlauf nach Geschwindigkeit (blau → grün → gelb → rot), Start/Ziel und Markierung der Höchstgeschwindigkeit
+- **Finger über die Linie** (oder über das Höhenprofil unten) zeigt die Daten an genau diesem Punkt
+- Kartenstile **Topo / Satellit / Dunkel**, optional **Pistenlayer** (OpenSnowMap)
+- **Höhen- & Geschwindigkeitsprofil** synchron mit der Karte
+- **Satelliten** (genutzt/sichtbar, Systeme, Signalstärke) und **geschätzte Genauigkeit** (horizontal, vertikal, Speed) – schon vor dem Start sichtbar
+- **Fahrten-Verlauf** mit Zusammenfassung, Teilen und Löschen
