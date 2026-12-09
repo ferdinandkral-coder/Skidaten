@@ -104,9 +104,9 @@ class MapPage(private val a: MainActivity) {
         // Buttons rechts
         val btns = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         layerBtn = a.pill("Topo") { setLayer((layer + 1) % 3) }
-        pisteBtn = a.pill("Pisten") { pisteOn = !pisteOn; piste.isEnabled = pisteOn; styleToggle(pisteBtn, pisteOn); map.invalidate() }
+        pisteBtn = a.pill("Pisten") { pisteOn = !pisteOn; piste.isEnabled = pisteOn; styleToggle(it, pisteOn); map.invalidate() }
         val fitBtn = a.pill("Route") { fit() }
-        followBtn = a.pill("Folgen") { follow = !follow; styleToggle(followBtn, follow); if (follow) centerLast() }
+        followBtn = a.pill("Folgen") { follow = !follow; styleToggle(it, follow); if (follow) centerLast() }
         liveBtn = a.pill("Live") { showLive() }
         for (b in listOf(layerBtn, pisteBtn, fitBtn, followBtn, liveBtn))
             btns.addView(b, lp(a.dp(80), WRAP).apply { bottomMargin = a.dp(8) })

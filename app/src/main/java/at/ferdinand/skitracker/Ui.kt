@@ -39,11 +39,11 @@ fun Context.text(s: String, sp: Float, color: Int = C.TEXT, bold: Boolean = fals
     typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.create("sans-serif", Typeface.NORMAL)
 }
 
-fun Context.pill(label: String, onClick: () -> Unit) = text(label, 13f, C.TEXT, true).apply {
+fun Context.pill(label: String, onClick: (TextView) -> Unit) = text(label, 13f, C.TEXT, true).apply {
     gravity = Gravity.CENTER
     setPadding(dp(12), dp(9), dp(12), dp(9))
     background = round(C.CARD_T, 20, C.LINE)
-    setOnClickListener { onClick() }
+    setOnClickListener { onClick(this) }
 }
 
 fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
