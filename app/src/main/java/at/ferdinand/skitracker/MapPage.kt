@@ -61,7 +61,7 @@ class MapPage(private val a: MainActivity) {
     private val liveBtn: TextView
     private var liveMode = true
     private var follow = true
-    private var layer = 0
+    private var layer = 1
     private var pisteOn = true
     private var fitted = false
     private var stats: Track.Stats? = null
@@ -136,7 +136,7 @@ class MapPage(private val a: MainActivity) {
         bottom.addView(attrib, lp(MATCH, WRAP).apply { topMargin = a.dp(4) })
         root.addView(bottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(a.dp(12), 0, a.dp(12), a.dp(12)) })
 
-        setLayer(0); styleToggle(pisteBtn, true); styleToggle(followBtn, true); updateButtons(); setTrack(emptyList(), false)
+        setLayer(1); styleToggle(pisteBtn, true); styleToggle(followBtn, true); updateButtons(); setTrack(emptyList(), false)
     }
 
     private fun setLayer(l: Int) {
