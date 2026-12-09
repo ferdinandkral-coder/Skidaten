@@ -3,7 +3,9 @@ package at.ferdinand.skitracker
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.*
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 
@@ -41,7 +43,11 @@ class GnssMonitor(ctx: Context, private val withLocation: Boolean) : LocationLis
     fun start() {
         try {
             lm.registerGnssStatusCallback(cb, Handler(Looper.getMainLooper()))
-            if (withLocation) lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+            if (withLocation) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+                if (Build.VERSION.SDK_INT >= 31 && lm.allProviders.contains(LocationManager.FUSED_PROVIDER))
+                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 2000L, 0f, this, Looper.getMainLooper())
+            }
         } catch (_: SecurityException) { }
     }
 
@@ -50,7 +56,12 @@ class GnssMonitor(ctx: Context, private val withLocation: Boolean) : LocationLis
         if (withLocation) lm.removeUpdates(this)
     }
 
-    override fun onLocationChanged(l: Location) = SkiState.updateAccuracy(l)
+    private var lastGpsMs = 0L
+    override fun onLocationChanged(l: Location) {
+        val now = SystemClock.elapsedRealtime()
+        if (l.provider == LocationManager.GPS_PROVIDER) { lastGpsMs = now; SkiState.updateAccuracy(l, true) }
+        else if (now - lastGpsMs > 5000) SkiState.updateAccuracy(l, false)
+    }
     override fun onProviderEnabled(p: String) {}
     override fun onProviderDisabled(p: String) {}
     @Deprecated("") override fun onStatusChanged(p: String?, s: Int, b: Bundle?) {}

@@ -38,7 +38,10 @@ object SkiState {
 
     val track: MutableList<TrackPoint> = Collections.synchronizedList(ArrayList())
 
-    fun updateAccuracy(l: Location) {
+    @Volatile var gpsFix = false   // true = echtes GPS, false = Netzwerk/WLAN-Position
+
+    fun updateAccuracy(l: Location, gps: Boolean) {
+        gpsFix = gps
         gpsAcc = l.accuracy
         vAcc = if (l.hasVerticalAccuracy()) l.verticalAccuracyMeters else Float.NaN
         sAcc = if (l.hasSpeedAccuracy()) l.speedAccuracyMetersPerSecond else Float.NaN

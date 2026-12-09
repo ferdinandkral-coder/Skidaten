@@ -70,7 +70,7 @@ class LivePage(private val a: MainActivity) {
         btn.background = a.round(if (s.running) C.RED else C.ACCENT, 16)
         val end = if (s.running) System.currentTimeMillis() else s.endMs
         val t = if (s.startMs > 0 && end > 0) (end - s.startMs) / 1000 else 0L
-        set("Max", fmt(s.maxSpeed * 3.6)); set("Ø Fahrt", fmt(if (s.movingTime > 0) s.distance / s.movingTime * 3.6 else 0.0))
+        set("Max", fmt(s.maxSpeed * 3.6)); set("Ø Fahrt", fmt(if (s.movingTime > 10) s.distance / s.movingTime * 3.6 else 0.0))
         set("Strecke", fmt(s.distance / 1000, 2)); set("Horizontal", fmt(s.vh * 3.6)); set("Vertikal", fmt(s.vz))
         set("Neigung", fmt(s.slopeDeg, 0)); set("Höhe", fmt(s.alt, 0)); set("Tiefenmeter", fmt(s.descent, 0))
         set("Höhenmeter", fmt(s.ascent, 0)); set("Abfahrten", s.runs.toString()); set("Max G", fmt(s.maxG, 2))
@@ -80,6 +80,7 @@ class LivePage(private val a: MainActivity) {
         val acc = s.gpsAcc.toDouble()
         val (q, qc) = when {
             !fresh -> "Suche …" to C.SUB
+            !s.gpsFix -> "Nur WLAN" to C.YELLOW
             acc <= 5 -> "Sehr gut" to C.GREEN
             acc <= 10 -> "Gut" to C.LIME
             acc <= 20 -> "Mittel" to C.YELLOW
@@ -88,7 +89,8 @@ class LivePage(private val a: MainActivity) {
         quality.text = q; quality.background = a.round(qc, 10)
         satBig.text = "${s.satsUsed} / ${s.satsVisible} Satelliten"
         satSub.text = "genutzt / sichtbar · Signal Ø ${fmt(s.cn0, 0)} dB-Hz\n" + s.constellations.ifEmpty { "–" }
-        accRow.text = if (fresh) "Genauigkeit:  horiz. ±${fmt(acc, 0)} m   vert. ±${fmt(s.vAcc.toDouble(), 0)} m   " +
+        accRow.text = if (fresh && !s.gpsFix) "Position nur aus WLAN/Mobilfunk (±${fmt(acc, 0)} m) – für die Geschwindigkeit braucht es echtes GPS. Geh ins Freie."
+            else if (fresh) "Genauigkeit:  horiz. ±${fmt(acc, 0)} m   vert. ±${fmt(s.vAcc.toDouble(), 0)} m   " +
             "Speed ±${fmt(s.sAcc * 3.6)} km/h" else "Noch kein GPS-Fix – am besten unter freiem Himmel warten."
         baro.text = if (s.hasBaro) "Barometer aktiv – Höhenänderung auf ~10 cm genau" else "Kein Barometer – Höhe nur aus GPS"
     }

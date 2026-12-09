@@ -52,7 +52,12 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             .forEach { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
 
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
-        try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper()) }
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+            // Fallback-Position aus WLAN/Mobilfunk (wie Google Maps) – nur für Position, nie für Speed
+            if (Build.VERSION.SDK_INT >= 31 && lm.allProviders.contains(LocationManager.FUSED_PROVIDER))
+                lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 2000L, 0f, this, Looper.getMainLooper())
+        }
         catch (e: SecurityException) { stopSelf(); return START_NOT_STICKY }
         gnss = GnssMonitor(this, false).also { it.start() }
 
@@ -108,7 +113,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         s.vh = h; s.vz = vz; s.speed = v3
         s.slopeDeg = if (h > 2) Math.toDegrees(atan2(-vz, h)) else 0.0
         s.alt = if (s.hasBaro) (if (baroOffset.isNaN()) Double.NaN else kf.h + baroOffset) else kf.h
-        if (v3 > 1.0) { s.distance += v3 * dt; s.movingTime += dt }
+        if (fresh && v3 > 1.0) { s.distance += v3 * dt; s.movingTime += dt }
         if (fresh && abs(vz) < 40 && (s.gpsAcc.isNaN() || s.gpsAcc < 20)) s.maxSpeed = max(s.maxSpeed, v3)
 
         if (kf.initialized) {
@@ -141,9 +146,18 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         }
     }
 
+    private var lastGpsMs = 0L
+
     override fun onLocationChanged(loc: Location) {
-        lastLoc = loc; lastLocMs = SystemClock.elapsedRealtime()
-        SkiState.updateAccuracy(loc)
+        val now = SystemClock.elapsedRealtime()
+        if (loc.provider != LocationManager.GPS_PROVIDER) {
+            // Nur nutzen, wenn kein echtes GPS da ist (z. B. drinnen)
+            if (now - lastGpsMs > 5000) { lastLoc = loc; lastLocMs = now; SkiState.updateAccuracy(loc, false) }
+            return
+        }
+        lastGpsMs = now
+        lastLoc = loc; lastLocMs = now
+        SkiState.updateAccuracy(loc, true)
         // GPS-Doppler = nur horizontal. Die Vertikale kommt aus dem Kalman-Filter.
         if (loc.hasSpeed() && loc.accuracy < 25 &&
             (!loc.hasSpeedAccuracy() || loc.speedAccuracyMetersPerSecond < 2.5f)) {
