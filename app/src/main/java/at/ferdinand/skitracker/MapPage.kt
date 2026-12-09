@@ -45,6 +45,8 @@ class MapPage(private val a: MainActivity) {
     val root = FrameLayout(a)
     val map: MapView
     private val track: TrackOverlay
+    private val me: MyLocationOverlay
+    private var centeredOnMe = false
     private val profile: ProfileView
     private val piste: TilesOverlay
     private val title: TextView
@@ -85,7 +87,8 @@ class MapPage(private val a: MainActivity) {
             setLoadingBackgroundColor(Color.TRANSPARENT); setLoadingLineColor(Color.TRANSPARENT)
         }
         track = TrackOverlay(a.resources.displayMetrics.density) { select(it, true) }
-        map.overlays.add(piste); map.overlays.add(track)
+        me = MyLocationOverlay(a.resources.displayMetrics.density)
+        map.overlays.add(piste); map.overlays.add(track); map.overlays.add(me)
         root.addView(map, FrameLayout.LayoutParams(MATCH, MATCH))
 
         // Info-Karte oben
@@ -108,7 +111,8 @@ class MapPage(private val a: MainActivity) {
         val fitBtn = a.pill("Route") { fit() }
         followBtn = a.pill("Folgen") { follow = !follow; styleToggle(it, follow); if (follow) centerLast() }
         liveBtn = a.pill("Live") { showLive() }
-        for (b in listOf(layerBtn, pisteBtn, fitBtn, followBtn, liveBtn))
+        val meBtn = a.pill("Ich") { centerMe(true) }
+        for (b in listOf(meBtn, layerBtn, pisteBtn, fitBtn, followBtn, liveBtn))
             btns.addView(b, lp(a.dp(80), WRAP).apply { bottomMargin = a.dp(8) })
         root.addView(btns, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, a.dp(12), a.dp(12), 0) })
 
@@ -188,10 +192,19 @@ class MapPage(private val a: MainActivity) {
         map.post { map.zoomToBoundingBox(BoundingBox.fromGeoPoints(g).increaseByScale(1.5f), true, a.dp(30)) }
     }
 
+    private fun centerMe(userClick: Boolean) {
+        val g = me.position()
+        if (g == null) { if (userClick) android.widget.Toast.makeText(a, "Noch keine Position", android.widget.Toast.LENGTH_SHORT).show(); return }
+        centeredOnMe = true
+        map.controller.setZoom(maxOf(map.zoomLevelDouble, 16.0)); map.controller.animateTo(g)
+    }
+
     private fun centerLast() { track.geo.lastOrNull()?.let { map.controller.animateTo(it) } }
 
     /** Wird alle ~2 s aufgerufen, solange die Karte sichtbar ist. */
     fun tick() {
+        map.invalidate()   // eigene Position aktualisieren
+        if (!centeredOnMe && track.points.isEmpty()) centerMe(false)
         if (!liveMode) return
         val pts = synchronized(SkiState.track) { ArrayList(SkiState.track) }
         if (pts.size == track.points.size) return
