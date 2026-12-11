@@ -15,7 +15,7 @@ class HistoryPage(private val a: MainActivity) {
     fun refresh() {
         list.removeAllViews()
         list.addView(a.text("Fahrten", 28f, C.TEXT, true))
-        list.addView(a.text("Antippen = auf der Karte öffnen · lange drücken = löschen", 12f, C.SUB),
+        list.addView(a.text("Antippen = auf der Karte öffnen (Lift-Statistik im Tab „Lifte“) · lange drücken = löschen", 12f, C.SUB),
             lp(MATCH, WRAP).apply { bottomMargin = a.dp(14) })
         if (SkiState.running) list.addView(card("● Aktuelle Fahrt (live)", "läuft gerade", null) { a.openLive() })
         val files = a.getExternalFilesDir(null)?.listFiles()?.filter { it.name.endsWith(".csv") }
@@ -47,7 +47,7 @@ class HistoryPage(private val a: MainActivity) {
             c.addView(a.pill("Teilen") { a.share(f) })
             c.setOnLongClickListener {
                 AlertDialog.Builder(a).setTitle("Fahrt löschen?").setMessage(title)
-                    .setPositiveButton("Löschen") { _, _ -> f.delete(); refresh() }
+                    .setPositiveButton("Löschen") { _, _ -> f.delete(); File(f.path + ".lifts.json").delete(); refresh() }
                     .setNegativeButton("Abbrechen", null).show()
                 true
             }

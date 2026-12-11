@@ -66,6 +66,15 @@ class MapPage(private val a: MainActivity) {
     private var fitted = false
     private var stats: Track.Stats? = null
     private var heading = "Aktuelle Fahrt"
+    var sessionFile: File? = null; private set
+    val points: List<TrackPoint> get() = track.points
+    val sessionName: String get() = heading
+
+    fun focus(i: Int) {
+        if (i !in track.points.indices) return
+        map.controller.setZoom(maxOf(map.zoomLevelDouble, 15.0))
+        select(i, false); map.controller.animateTo(track.geo[i])
+    }
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.GERMAN)
 
     init {
@@ -214,14 +223,14 @@ class MapPage(private val a: MainActivity) {
     }
 
     fun showLive() {
-        liveMode = true; heading = "Aktuelle Fahrt"; follow = true; styleToggle(followBtn, true)
+        liveMode = true; heading = "Aktuelle Fahrt"; sessionFile = null; follow = true; styleToggle(followBtn, true)
         track.selected = -1; profile.selected = -1; fitted = false; updateButtons()
         setTrack(emptyList(), false); tick()
     }
 
     fun showFile(f: File) {
         val name = Track.niceName(f)
-        liveMode = false; heading = name; track.selected = -1; profile.selected = -1; updateButtons()
+        liveMode = false; heading = name; sessionFile = f; track.selected = -1; profile.selected = -1; updateButtons()
         setTrack(emptyList(), false); sub.text = "Lade …"
         Track.io.execute {
             val pts = runCatching { Track.load(f) }.getOrDefault(emptyList())

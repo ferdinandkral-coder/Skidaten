@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var live: LivePage
     private lateinit var mapPage: MapPage
     private lateinit var history: HistoryPage
+    private lateinit var lifts: LiftPage
     private val pages = ArrayList<View>()
     private val tabs = ArrayList<TextView>()
     private var tab = 0
@@ -34,12 +35,12 @@ class MainActivity : Activity() {
         super.onCreate(b)
         window.statusBarColor = C.BG; window.navigationBarColor = C.NAV
         SkiState.hasBaro = (getSystemService(SENSOR_SERVICE) as SensorManager).getDefaultSensor(Sensor.TYPE_PRESSURE) != null
-        live = LivePage(this); mapPage = MapPage(this); history = HistoryPage(this)
+        live = LivePage(this); mapPage = MapPage(this); lifts = LiftPage(this); history = HistoryPage(this)
 
         val content = FrameLayout(this)
-        listOf(live.root, mapPage.root, history.root).forEach { content.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)); pages += it }
+        listOf(live.root, mapPage.root, lifts.root, history.root).forEach { content.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)); pages += it }
         val nav = LinearLayout(this).apply { setBackgroundColor(C.NAV); setPadding(0, dp(4), 0, dp(4)) }
-        listOf("Live", "Karte", "Fahrten").forEachIndexed { i, n ->
+        listOf("Live", "Karte", "Lifte", "Fahrten").forEachIndexed { i, n ->
             val t = text(n, 14f, C.SUB, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12)); setOnClickListener { show(i) } }
             tabs += t; nav.addView(t, lp(0, WRAP, 1f))
         }
@@ -55,13 +56,15 @@ class MainActivity : Activity() {
         pages.forEachIndexed { k, v -> v.visibility = if (k == i) View.VISIBLE else View.INVISIBLE }
         tabs.forEachIndexed { k, t -> t.setTextColor(if (k == i) C.ACCENT else C.SUB) }
         if (i == 1) mapPage.tick()
-        if (i == 2) history.refresh()
+        if (i == 2) { mapPage.tick(); lifts.refresh() }
+        if (i == 3) history.refresh()
     }
 
     private fun tick() {
         tickN++
         if (tab == 0) live.render()
         if (tab == 1 && tickN % 7 == 0) mapPage.tick()
+        if (tab == 2 && SkiState.running && tickN % 50 == 0) { mapPage.tick(); lifts.refresh() }
         // GNSS-Vorschau, damit man vor dem Start sieht, wie gut der Empfang ist
         if (resumed && !SkiState.running && monitor == null && hasLocPerm()) monitor = GnssMonitor(this, true).also { it.start() }
         if (SkiState.running && monitor != null) { monitor?.stop(); monitor = null }
@@ -103,6 +106,10 @@ class MainActivity : Activity() {
 
     fun openFile(f: File) { mapPage.showFile(f); show(1) }
     fun openLive() { mapPage.showLive(); show(1) }
+    fun openMapAt(i: Int) { show(1); mapPage.focus(i) }
+    fun sessionPoints() = mapPage.points
+    fun sessionName() = mapPage.sessionName
+    fun sessionFile() = mapPage.sessionFile
 
     fun share(f: File) {
         val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
