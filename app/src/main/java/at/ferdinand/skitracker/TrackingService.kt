@@ -32,7 +32,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private var lastLoc: Location? = null; private var lastLocMs = 0L
     private var refH = Double.NaN; private var runDescent = 0.0; private var climb = 0.0
     private var gEma = 1.0
-    private var sec1 = 0.0; private var sec2 = 0.0; private var sec3 = 0.0
+    private var sec1 = 0.0; private var sec2 = 0.0; private var sec3 = 0.0; private var lastRaw = 0.0
     private var log: BufferedWriter? = null
     private var lastLogMs = 0L; private var lastNotifMs = 0L; private var lastFlushMs = 0L
 
@@ -131,7 +131,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         if (now - lastLogMs >= 1000) {
             lastLogMs = now
             // Max nur, wenn die Geschwindigkeit ~3 s gehalten wird und kein unrealistischer Sprung (> 6 m/s pro s) vorliegt
-            val ok = fresh && (s.gpsAcc.isNaN() || s.gpsAcc < 20) && abs(v3 - sec1) < 6
+            val ok = fresh && (s.gpsAcc.isNaN() || s.gpsAcc < 20) && abs(v3 - lastRaw) < 6
+            lastRaw = v3
             sec3 = sec2; sec2 = sec1; sec1 = if (ok) v3 else 0.0
             s.maxSpeed = max(s.maxSpeed, minOf(sec1, sec2, sec3))
             val l = lastLoc
