@@ -57,11 +57,30 @@ object Track {
         }
     }
 
+    /**
+     * Robuste Höchstgeschwindigkeit: Der Wert muss ~3 s gehalten werden (Minimum von 3 Punkten),
+     * Lifte und ungenaue GPS-Punkte zählen nicht. So verfälschen einzelne Ausreißer den Max-Wert nicht.
+     * Rückgabe: Index und Wert.
+     */
+    fun robustMax(p: List<TrackPoint>, skip: BooleanArray?): Pair<Int, Double> {
+        var best = -1; var bv = 0.0
+        for (i in 1 until p.size - 1) {
+            if (skip != null && (skip[i - 1] || skip[i] || skip[i + 1])) continue
+            if (p[i].acc > 20) continue
+            val v = minOf(p[i - 1].v, p[i].v, p[i + 1].v)
+            if (v > bv) { bv = v; best = i }
+        }
+        return best to bv
+    }
+
     fun stats(p: List<TrackPoint>): Stats {
-        var maxV = 0.0; var sum = 0.0; var n = 0; var desc = 0.0; var asc = 0.0; var runs = 0
+        val lift = Lifts.mask(p.size, Lifts.detect(p))
+        val maxV = robustMax(p, lift).second
+        var sum = 0.0; var n = 0; var desc = 0.0; var asc = 0.0; var runs = 0
         var ref = Double.NaN; var runD = 0.0; var climb = 0.0
-        for (q in p) {
-            maxV = max(maxV, q.v); if (q.v > 3) { sum += q.v; n++ }
+        for ((i, q) in p.withIndex()) {
+            if (lift[i]) { if (runD > 50) runs++; runD = 0.0; climb = 0.0; ref = Double.NaN; continue }
+            if (q.v > 3) { sum += q.v; n++ }
             if (q.alt.isNaN()) continue
             if (ref.isNaN()) ref = q.alt
             if (q.alt < ref - 2) { val d = ref - q.alt; desc += d; runD += d; climb = 0.0; ref = q.alt }

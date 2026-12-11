@@ -16,6 +16,7 @@ class TrackOverlay(private val d: Float, private val onSelect: (Int) -> Unit) : 
     var geo: List<GeoPoint> = emptyList(); private set
     var scaleMax = 60.0; private set
     var maxIdx = -1; private set
+    var maxV = 0.0; private set
     var selected = -1
 
     private val casing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -32,8 +33,9 @@ class TrackOverlay(private val d: Float, private val onSelect: (Int) -> Unit) : 
 
     fun setTrack(p: List<TrackPoint>) {
         points = p; geo = p.map { GeoPoint(it.lat, it.lon) }
-        maxIdx = p.indices.maxByOrNull { p[it].v } ?: -1
-        scaleMax = SpeedColors.scaleMax(if (maxIdx >= 0) p[maxIdx].v else 0.0)
+        val rm = Track.robustMax(p, Lifts.mask(p.size, Lifts.detect(p)))
+        maxIdx = rm.first; maxV = rm.second
+        scaleMax = SpeedColors.scaleMax(maxV)
         if (selected >= p.size) selected = -1
         if (dIdx.size < p.size) { dIdx = IntArray(p.size); dX = FloatArray(p.size); dY = FloatArray(p.size) }
         dN = 0
@@ -63,9 +65,9 @@ class TrackOverlay(private val d: Float, private val onSelect: (Int) -> Unit) : 
         dot(c, pj, 0, C.GREEN, 6f)
         dot(c, pj, geo.lastIndex, C.RED, 6f)
         if (maxIdx >= 0) {
-            dot(c, pj, maxIdx, SpeedColors.color(points[maxIdx].v, scaleMax), 5f)
+            dot(c, pj, maxIdx, SpeedColors.color(maxV, scaleMax), 5f)
             pj.toPixels(geo[maxIdx], pt)
-            val txt = "▲ " + fmt(points[maxIdx].v) + " km/h"
+            val txt = "▲ " + fmt(maxV) + " km/h"
             val tw = label.measureText(txt)
             val x = pt.x.toFloat(); val y = pt.y.toFloat() - 16 * d
             fill.color = 0xE6101826.toInt()

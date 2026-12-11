@@ -79,10 +79,11 @@ class LiftPage(private val a: MainActivity) {
                 else "In dieser Fahrt wurde noch keine Liftfahrt erkannt (ab 30 Hm Steigung).", 15f, C.SUB))
             return
         }
-        val liftS = lifts.sumOf { it.durS }; val gain = lifts.sumOf { it.gain }; val km = lifts.sumOf { it.lengthM } / 1000
+        val liftS = lifts.sumOf { it.durS }; val km = lifts.sumOf { it.lengthM } / 1000
+        val up = lifts.filter { !it.down }; val down = lifts.filter { it.down }
         grid(listOf(
-            "Liftfahrten" to lifts.size.toString(), "Zeit im Lift" to dur(liftS), "Höhenmeter" to fmt(gain, 0),
-            "Lift-km" to fmt(km, 1), "Ø km/h" to fmt(if (liftS > 0) km / liftS * 3600 else 0.0), "Längste · Hm" to fmt(lifts.maxOf { it.gain }, 0)))
+            "Liftfahrten" to lifts.size.toString(), "Zeit im Lift" to dur(liftS), "Hm bergauf" to fmt(up.sumOf { it.gain }, 0),
+            "Talfahrten" to "${down.size}", "Hm talwärts" to fmt(down.sumOf { it.gain }, 0), "Lift-km" to fmt(km, 1)))
 
         // Zeitaufteilung Abfahrt / Lift / Pause
         val total = if (pts.size > 1) (pts.last().t - pts.first().t) / 1000.0 else 0.0
@@ -110,7 +111,7 @@ class LiftPage(private val a: MainActivity) {
             val row = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dp(4), 0, a.dp(4)) }
             row.addView(badge(rs[0].kind))
             row.addView(a.text(n, 15f, C.TEXT, true).apply { setPadding(a.dp(10), 0, 0, 0) }, lp(0, WRAP, 1f))
-            row.addView(a.text("${rs.size}×  ·  ↑ ${fmt(rs.sumOf { it.gain }, 0)} Hm", 13f, C.SUB))
+            row.addView(a.text("${rs.size}×  ·  ${fmt(rs.sumOf { it.gain }, 0)} Hm", 13f, C.SUB))
             top.addView(row)
         }
         list.addView(top, lp(MATCH, WRAP).apply { bottomMargin = a.dp(14) })
@@ -124,10 +125,10 @@ class LiftPage(private val a: MainActivity) {
             c.addView(a.text("${i + 1}", 15f, C.SUB, true), lp(a.dp(28), WRAP))
             val t = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
             t.addView(a.text(r.name ?: r.kind, 16f, C.TEXT, true))
-            t.addView(a.text((if (r.name != null) r.kind + " · " else if (!r.fromOsm) "geschätzt · " else "") +
+            t.addView(a.text((if (r.down) "talwärts · " else "") + (if (r.name != null) r.kind + " · " else if (!r.fromOsm) "geschätzt · " else "") +
                 "${tf.format(Date(r.startT))} · ${dur(r.durS)} · ${fmt(r.lengthM / 1000, 1)} km · ${fmt(r.kmh)} km/h", 12.5f, C.SUB))
             c.addView(t, lp(0, WRAP, 1f))
-            c.addView(a.text("↑ ${fmt(r.gain, 0)}", 16f, Lifts.color(r.kind), true))
+            c.addView(a.text((if (r.down) "↓ " else "↑ ") + fmt(r.gain, 0), 16f, Lifts.color(r.kind), true))
             list.addView(c, lp(MATCH, WRAP).apply { bottomMargin = a.dp(8) })
         }
         list.addView(a.text("Antippen zeigt den Lift auf der Karte.", 12f, C.SUB))
