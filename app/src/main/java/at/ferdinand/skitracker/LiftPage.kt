@@ -4,7 +4,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -13,28 +12,28 @@ class LiftPage(private val a: MainActivity) {
     private val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(20), a.dp(16), a.dp(16)) }
     val root = ScrollView(a).apply { addView(list) }
     private val tf = SimpleDateFormat("HH:mm", Locale.GERMAN)
-    private var cacheKey: String? = null
-    private var cacheLifts: List<OsmLift>? = null
-    private var cacheBox: DoubleArray? = null
+
     private var loading = false
-    private var failKey: String? = null
     private var failMs = 0L
 
     fun refresh() {
-        val pts = a.sessionPoints(); val file = a.sessionFile()
-        val key = file?.path ?: "live"
+        val pts = a.sessionPoints()
         val rides = Lifts.detect(pts)
         val box = bbox(pts)
-        val cached = cacheLifts
-        val status: String
-        if (box != null && cacheKey == key && cached != null && inside(box, cacheBox)) {
+        var status = ""
+        if (box != null && rides.isNotEmpty()) {
+            val cached = LiftCache.all(a)
             Lifts.match(pts, rides, cached)
-            status = "Liftnamen aus OpenStreetMap"
-        } else if (box != null && rides.isNotEmpty()) {
-            val failed = failKey == key && System.currentTimeMillis() - failMs < 60000
-            status = if (failed) "Offline – Lifttyp aus Geschwindigkeit geschätzt" else "Lade Liftdaten aus OpenStreetMap …"
-            if (!failed) load(key, file, box)
-        } else status = ""
+            val covered = LiftCache.covered(a, box)
+            val named = rides.any { it.fromOsm }
+            status = when {
+                covered -> "Liftnamen aus OpenStreetMap (offline gespeichert)"
+                loading -> "Lade Liftdaten aus OpenStreetMap …"
+                System.currentTimeMillis() - failMs < 60000 ->
+                    if (named) "Offline – gespeicherte Liftdaten verwendet" else "Offline – Lifttyp aus Geschwindigkeit geschätzt"
+                else -> { load(box); "Lade Liftdaten aus OpenStreetMap …" }
+            }
+        }
         render(a.sessionName(), pts, rides, status)
     }
 
@@ -43,26 +42,12 @@ class LiftPage(private val a: MainActivity) {
         return doubleArrayOf(p.minOf { it.lat }, p.minOf { it.lon }, p.maxOf { it.lat }, p.maxOf { it.lon })
     }
 
-    private fun inside(b: DoubleArray, c: DoubleArray?) =
-        c == null || (b[0] >= c[0] && b[1] >= c[1] && b[2] <= c[2] && b[3] <= c[3])
-
-    private fun load(key: String, file: File?, box: DoubleArray) {
+    private fun load(box: DoubleArray) {
         if (loading) return
         loading = true
-        val m = 0.03
-        val big = doubleArrayOf(box[0] - m, box[1] - m, box[2] + m, box[3] + m)
         Track.io.execute {
-            val cf = file?.let { File(it.path + ".lifts.json") }
-            val res = runCatching {
-                val txt = if (cf != null && cf.exists()) cf.readText() else Lifts.download(big).also { cf?.writeText(it) }
-                Lifts.parse(txt)
-            }
-            a.runOnUiThread {
-                loading = false
-                res.onSuccess { cacheKey = key; cacheLifts = it; cacheBox = if (file == null) big else null }
-                    .onFailure { failKey = key; failMs = System.currentTimeMillis() }
-                refresh()
-            }
+            val ok = runCatching { LiftCache.fetch(a, box) }.isSuccess
+            a.runOnUiThread { loading = false; if (!ok) failMs = System.currentTimeMillis(); refresh() }
         }
     }
 
@@ -80,10 +65,9 @@ class LiftPage(private val a: MainActivity) {
             return
         }
         val liftS = lifts.sumOf { it.durS }; val km = lifts.sumOf { it.lengthM } / 1000
-        val up = lifts.filter { !it.down }; val down = lifts.filter { it.down }
         grid(listOf(
-            "Liftfahrten" to lifts.size.toString(), "Zeit im Lift" to dur(liftS), "Hm bergauf" to fmt(up.sumOf { it.gain }, 0),
-            "Talfahrten" to "${down.size}", "Hm talwärts" to fmt(down.sumOf { it.gain }, 0), "Lift-km" to fmt(km, 1)))
+            "Liftfahrten" to lifts.size.toString(), "Zeit im Lift" to dur(liftS), "Höhenmeter" to fmt(lifts.sumOf { it.gain }, 0),
+            "Lift-km" to fmt(km, 1), "Ø km/h" to fmt(if (liftS > 0) km / liftS * 3600 else 0.0), "Längste · Hm" to fmt(lifts.maxOf { it.gain }, 0)))
 
         // Zeitaufteilung Abfahrt / Lift / Pause
         val total = if (pts.size > 1) (pts.last().t - pts.first().t) / 1000.0 else 0.0
@@ -125,10 +109,10 @@ class LiftPage(private val a: MainActivity) {
             c.addView(a.text("${i + 1}", 15f, C.SUB, true), lp(a.dp(28), WRAP))
             val t = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
             t.addView(a.text(r.name ?: r.kind, 16f, C.TEXT, true))
-            t.addView(a.text((if (r.down) "talwärts · " else "") + (if (r.name != null) r.kind + " · " else if (!r.fromOsm) "geschätzt · " else "") +
+            t.addView(a.text((if (r.name != null) r.kind + " · " else if (!r.fromOsm) "geschätzt · " else "") +
                 "${tf.format(Date(r.startT))} · ${dur(r.durS)} · ${fmt(r.lengthM / 1000, 1)} km · ${fmt(r.kmh)} km/h", 12.5f, C.SUB))
             c.addView(t, lp(0, WRAP, 1f))
-            c.addView(a.text((if (r.down) "↓ " else "↑ ") + fmt(r.gain, 0), 16f, Lifts.color(r.kind), true))
+            c.addView(a.text("↑ " + fmt(r.gain, 0), 16f, Lifts.color(r.kind), true))
             list.addView(c, lp(MATCH, WRAP).apply { bottomMargin = a.dp(8) })
         }
         list.addView(a.text("Antippen zeigt den Lift auf der Karte.", 12f, C.SUB))

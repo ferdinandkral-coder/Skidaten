@@ -9,7 +9,7 @@ import kotlin.math.*
 
 /** Eine erkannte Liftfahrt (Indizes in der Punktliste). */
 data class LiftRide(val from: Int, val to: Int, val startT: Long, val durS: Double, val gain: Double,
-                    val lengthM: Double, val kmh: Double, val down: Boolean = false) {
+                    val lengthM: Double, val kmh: Double) {
     var kind = ""; var name: String? = null; var fromOsm = false
 }
 
@@ -28,11 +28,7 @@ object Lifts {
         else -> C.SUB
     }
 
-    /**
-     * Liftfahrten = längere Abschnitte mit stetigem Steigen (bergauf)
-     * oder Talfahrten: stetiges Sinken auf fast gerader Linie mit gleichmäßiger Geschwindigkeit
-     * (beim Skifahren fährt man Kurven und die Geschwindigkeit schwankt stark).
-     */
+    /** Liftfahrten = längere Abschnitte mit stetigem Steigen (aus Barometer/Kalman). */
     fun detect(p: List<TrackPoint>): List<LiftRide> {
         val n = p.size
         if (n < 10) return emptyList()
@@ -42,59 +38,29 @@ object Lifts {
             s / k
         }
         val res = ArrayList<LiftRide>()
-        for (dir in intArrayOf(1, -1)) {
-            var i = 0
-            while (i < n) {
-                if (vz[i] * dir <= 0.4) { i++; continue }
-                var last = i; var j = i
-                while (j < n) {
-                    if (vz[j] * dir > 0.4) last = j
-                    else if (p[j].t - p[last].t > 30000 || vz[j] * dir < -0.8) break
-                    j++
-                }
-                val dur = (p[last].t - p[i].t) / 1000.0
-                val dh = if (!p[i].alt.isNaN() && !p[last].alt.isNaN()) p[last].alt - p[i].alt
-                         else (i until last).sumOf { k -> p[k].vz * (p[k + 1].t - p[k].t) / 1000.0 }
-                val gain = dh * dir
-                if (gain > 30 && dur > 60 && (dir > 0 || liftLike(p, i, last))) {
-                    val len = p[last].dist - p[i].dist
-                    var vh = 0.0; for (k in i..last) vh += p[k].vh
-                    vh /= (last - i + 1)
-                    val r = LiftRide(i, last, p[i].t, dur, gain, len, if (dur > 0) len / dur * 3.6 else 0.0, dir < 0)
-                    r.kind = when {
-                        dir < 0 -> "Gondel / Bahn"
-                        vh < 4.5 -> "Aufstieg zu Fuß"
-                        r.kmh >= 16 -> "Gondel / Kuppelbahn"
-                        else -> "Sessel- / Schlepplift"
-                    }
-                    res += r
-                }
-                i = last + 1
+        var i = 0
+        while (i < n) {
+            if (vz[i] <= 0.4) { i++; continue }
+            var last = i; var j = i
+            while (j < n) {
+                if (vz[j] > 0.4) last = j
+                else if (p[j].t - p[last].t > 30000 || vz[j] < -0.8) break
+                j++
             }
+            val dur = (p[last].t - p[i].t) / 1000.0
+            val gain = if (!p[i].alt.isNaN() && !p[last].alt.isNaN()) p[last].alt - p[i].alt
+                       else (i until last).sumOf { k -> p[k].vz * (p[k + 1].t - p[k].t) / 1000.0 }
+            if (gain > 30 && dur > 60) {
+                val len = p[last].dist - p[i].dist
+                var vh = 0.0; for (k in i..last) vh += p[k].vh
+                vh /= (last - i + 1)
+                val r = LiftRide(i, last, p[i].t, dur, gain, len, if (dur > 0) len / dur * 3.6 else 0.0)
+                r.kind = when { vh < 4.5 -> "Aufstieg zu Fuß"; r.kmh >= 16 -> "Gondel / Kuppelbahn"; else -> "Sessel- / Schlepplift" }
+                res += r
+            }
+            i = last + 1
         }
-        res.sortBy { it.from }
         return res
-    }
-
-    /** Gerade Linie (≥ 95 %) und gleichmäßige Geschwindigkeit (Streuung < 25 %). */
-    private fun liftLike(p: List<TrackPoint>, a: Int, b: Int): Boolean {
-        var path = 0.0; var prev = a; var k = a + 5
-        while (k <= b) { path += hDist(p[prev], p[k]); prev = k; k += 5 }
-        path += hDist(p[prev], p[b])
-        if (path < 100 || hDist(p[a], p[b]) / path < 0.95) return false
-        val lo = a + (b - a) / 10; val hi = b - (b - a) / 10
-        if (hi <= lo) return false
-        var s = 0.0; var s2 = 0.0; val m = hi - lo + 1
-        for (i in lo..hi) { s += p[i].v; s2 += p[i].v * p[i].v }
-        val mean = s / m
-        if (mean < 5) return false
-        return sqrt(max(0.0, s2 / m - mean * mean)) / mean < 0.25
-    }
-
-    private fun hDist(a: TrackPoint, b: TrackPoint): Double {
-        val dLat = Math.toRadians(b.lat - a.lat)
-        val dLon = Math.toRadians(b.lon - a.lon) * cos(Math.toRadians((a.lat + b.lat) / 2))
-        return 6371000.0 * sqrt(dLat * dLat + dLon * dLon)
     }
 
     /** Punkte, die in einem Lift (oder beim Aufstieg) liegen. */
@@ -155,5 +121,39 @@ object Lifts {
             best = min(best, sqrt(x * x + y * y))
         }
         return best
+    }
+}
+
+/** Dauerhafter Speicher der heruntergeladenen Liftdaten – funktioniert danach auch offline. */
+object LiftCache {
+    private var loadedCount = -1
+    private var lifts: List<OsmLift> = emptyList()
+
+    private fun dir(ctx: android.content.Context) = java.io.File(ctx.filesDir, "lifts").apply { mkdirs() }
+
+    private fun boxOf(f: java.io.File): DoubleArray? =
+        f.name.removeSuffix(".json").split('_').mapNotNull { it.toDoubleOrNull() }.takeIf { it.size == 4 }?.toDoubleArray()
+
+    @Synchronized fun covered(ctx: android.content.Context, b: DoubleArray): Boolean =
+        dir(ctx).listFiles()?.any { f -> boxOf(f)?.let { c -> b[0] >= c[0] && b[1] >= c[1] && b[2] <= c[2] && b[3] <= c[3] } == true } == true
+
+    @Synchronized fun all(ctx: android.content.Context): List<OsmLift> {
+        val files = dir(ctx).listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
+        if (files.size != loadedCount) {
+            val seen = HashSet<String>()
+            lifts = files.flatMap { runCatching { Lifts.parse(it.readText()) }.getOrDefault(emptyList()) }
+                .filter { seen.add(it.kind + it.name + it.lat[0] + it.lon[0]) }
+            loadedCount = files.size
+        }
+        return lifts
+    }
+
+    /** Lädt die Lifte rund um box (mit Rand) herunter, falls noch nicht gespeichert. Blockiert – nicht im UI-Thread aufrufen. */
+    fun fetch(ctx: android.content.Context, box: DoubleArray, margin: Double = 0.04) {
+        if (covered(ctx, box)) return
+        val big = doubleArrayOf(box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
+        val txt = Lifts.download(big)
+        Lifts.parse(txt)  // prüfen, ob gültig
+        java.io.File(dir(ctx), String.format(Locale.US, "%.4f_%.4f_%.4f_%.4f.json", big[0], big[1], big[2], big[3])).writeText(txt)
     }
 }

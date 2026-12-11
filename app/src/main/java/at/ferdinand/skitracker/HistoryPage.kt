@@ -47,7 +47,7 @@ class HistoryPage(private val a: MainActivity) {
             c.addView(a.pill("Teilen") { a.share(f) })
             c.setOnLongClickListener {
                 AlertDialog.Builder(a).setTitle("Fahrt löschen?").setMessage(title)
-                    .setPositiveButton("Löschen") { _, _ -> f.delete(); File(f.path + ".lifts.json").delete(); refresh() }
+                    .setPositiveButton("Löschen") { _, _ -> f.delete(); refresh() }
                     .setNegativeButton("Abbrechen", null).show()
                 true
             }

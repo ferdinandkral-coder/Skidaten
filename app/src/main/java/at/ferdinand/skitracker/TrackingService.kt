@@ -154,6 +154,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     }
 
     private var lastGpsMs = 0L
+    private var lastPrefetchMs = -10 * 60000L
 
     override fun onLocationChanged(loc: Location) {
         val now = SystemClock.elapsedRealtime()
@@ -164,6 +165,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         }
         lastGpsMs = now
         lastLoc = loc; lastLocMs = now
+        if (loc.accuracy < 30 && now - lastPrefetchMs > 5 * 60000) {
+            lastPrefetchMs = now
+            val box = doubleArrayOf(loc.latitude - 0.02, loc.longitude - 0.03, loc.latitude + 0.02, loc.longitude + 0.03)
+            Track.io.execute { runCatching { LiftCache.fetch(this, box) } }
+        }
         SkiState.updateAccuracy(loc, true)
         // GPS-Doppler = nur horizontal. Die Vertikale kommt aus dem Kalman-Filter.
         if (loc.hasSpeed() && loc.accuracy < 25 &&
